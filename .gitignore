@@ -1,4 +1,5 @@
 **/build/
+/docs/html/
 *.user
 *.kdev4
 src/sandbox/*

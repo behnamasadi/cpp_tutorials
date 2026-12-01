@@ -1,4 +1,7 @@
 {
+  "C_Cpp.default.compilerPath": "/usr/bin/c++",
+  "C_Cpp.default.cppStandard": "c++20",
+  "C_Cpp.default.intelliSenseMode": "linux-gcc-x64",
   "[cpp]": {
     "editor.formatOnSave": true,
     "editor.defaultFormatter": "ms-vscode.cpptools"
@@ -8,6 +11,5 @@
     "editor.defaultFormatter": "ms-vscode.cpptools"
   },
   "C_Cpp.formatting": "clangFormat",
-  "C_Cpp.clang_format_style": "LLVM",
-  "C_Cpp.clang_format_path": "/usr/bin/clang-format"
+  "C_Cpp.clang_format_style": "LLVM"
 }

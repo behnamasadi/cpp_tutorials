@@ -262,6 +262,11 @@ if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/src/main.cpp")
     add_executable(main src/main.cpp)
 endif()
 
+# The local sandbox stays gitignored, but is included in the main build when present.
+if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/src/sandbox/src/main.cpp")
+    add_executable(sandbox src/sandbox/src/main.cpp)
+endif()
+
 # ---------------------------------------------------------------------------
 # Tests
 # ---------------------------------------------------------------------------
