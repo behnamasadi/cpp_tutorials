@@ -86,6 +86,8 @@ std::string a = "hello";
 std::string b = std::move(a);   // b takes a's buffer; a is empty but valid
 ```
 
+When to write `std::move` (and when it hurts, e.g. `return std::move(local)`): see [copy_elision.md](copy_elision.md).
+
 # 4. reference_wrapper
 
 Containers can't hold raw references directly:

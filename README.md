@@ -230,6 +230,7 @@ See **[BUILDING.md](BUILDING.md)** for CMake configuration, Docker usage (includ
 - [Buffer overflow](docs/buffer_overflow.md)
 - [Curiously Recurring Template Pattern (CRTP)](src/CRTP.cpp)
 - [Copy Elision, Return value optimization (RVO, NRVO)](docs/copy_elision.md)
+- [Move Semantics & Ownership: Interview Drill (lvalue/rvalue, std::move, RVO, emplace_back, smart pointers in/out of functions, quiz)](docs/move_semantics_drill.md)
 - [Double Dispatch](docs/double_dispatch.md)
 - [Most Vexing Parse](docs/most_vexing_parse.md)
 - [Metaprogramming](docs/metaprogramming.md)

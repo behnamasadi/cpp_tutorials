@@ -1,127 +1,94 @@
 // Demo for docs/copy_elision.md
 //
-// Each Widget operation prints, so the output literally shows how many
-// copy/move ctors actually ran. Fewer prints than you'd "expect" means
-// the compiler elided.
+// Cloud prints on every construction, copy and move, so the output shows
+// exactly what ran. Fewer lines than you'd expect = the compiler elided.
 //
 // Build (from build/): cmake --build . --target RVO_NRVO_copy_elision -j 4
 // Run:                 ./Debug/RVO_NRVO_copy_elision
 //
-// To see what elision is hiding, recompile with:
-//     g++ -std=c++17 -fno-elide-constructors ...
-// Mandatory C++17 cases (RVO from prvalues) still elide; NRVO does not.
+// Try: g++ -std=c++20 -Wpessimizing-move ...   (flags case 3)
+//      g++ -std=c++20 -fno-elide-constructors ...  (NRVO off; RVO still guaranteed)
 
 #include <iostream>
+#include <memory>
+#include <string>
 #include <utility>
+#include <vector>
 
-struct Widget {
-    Widget()                       { std::cout << "  default\n"; }
-    Widget(const Widget&)          { std::cout << "  copy\n"; }
-    Widget(Widget&&) noexcept      { std::cout << "  move\n"; }
-    ~Widget()                      { std::cout << "  ~Widget\n"; }
+struct Cloud {
+    std::string name;
+    explicit Cloud(std::string n, int = 0) : name(std::move(n)) { std::cout << "  ctor " << name << "\n"; }
+    Cloud(const Cloud& o) : name(o.name) { std::cout << "  COPY " << name << "\n"; }
+    Cloud(Cloud&& o) noexcept : name(std::move(o.name)) { std::cout << "  move " << name << "\n"; }
 };
 
-// --- §3 RVO: return a prvalue ---------------------------------------------
-Widget rvo_prvalue() {
-    return Widget{};                       // prvalue — C++17 mandatory elision
-}
-
-// --- §3 RVO: conditional prvalues -----------------------------------------
-Widget rvo_conditional(bool flag) {
-    return flag ? Widget{} : Widget{};     // both arms are prvalues
-}
-
-// --- §4 NRVO: named local --------------------------------------------------
-Widget nrvo_named() {
-    Widget local;
-    return local;                          // permitted (not mandatory)
-}
-
-// --- §4.1 NRVO failure: multiple named locals on different paths ----------
-Widget nrvo_fails_branch(bool flag) {
-    Widget a, b;
-    return flag ? a : b;                   // compiler can't pre-pick a slot
-}
-
-// --- §4.1 NRVO failure: returning a function parameter --------------------
-Widget nrvo_fails_param(Widget src) {
-    return src;                            // src lives in the parameter slot
-}
-
-// --- §4.2 The `return std::move(local)` anti-pattern ----------------------
-Widget pessimizing_move() {
-    Widget local;
-    return std::move(local);               // disables NRVO, forces a move
-}
-
-// --- §5.1 C++17 mandatory elision: immovable type returned by prvalue -----
-struct Immovable {
-    int value;
-    Immovable() : value(42)                { std::cout << "  Immovable default\n"; }
-    Immovable(const Immovable&)            = delete;
-    Immovable(Immovable&&)                 = delete;
-    Immovable& operator=(const Immovable&) = delete;
-    Immovable& operator=(Immovable&&)      = delete;
-    ~Immovable()                           { std::cout << "  ~Immovable\n"; }
+// Same, but the move constructor is NOT noexcept -> vector copies on reallocation.
+struct CloudNoexceptMissing {
+    std::string name;
+    explicit CloudNoexceptMissing(std::string n) : name(std::move(n)) {}
+    CloudNoexceptMissing(const CloudNoexceptMissing& o) : name(o.name) { std::cout << "  COPY " << name << "\n"; }
+    CloudNoexceptMissing(CloudNoexceptMissing&& o) : name(std::move(o.name)) { std::cout << "  move " << name << "\n"; }
 };
 
-Immovable make_immovable() {
-    return Immovable{};                    // legal in C++17 — no ctor call needed
-}
+// --- §3: return cases -------------------------------------------------------
+Cloud rvo()            { return Cloud("rvo"); }                    // 1 RVO (guaranteed)
+Cloud nrvo()           { Cloud c("nrvo"); return c; }              // 2 NRVO
+Cloud pessimized()     { Cloud c("pess"); return std::move(c); }   // 3 blocks NRVO -> move
+Cloud twoNames(bool b) { Cloud a("a"), c("c"); if (b) return a; return c; }  // 4 implicit move
+Cloud param(Cloud c)   { return c; }                               // 5 implicit move
+Cloud ternary(bool b)  { Cloud a("ta"), c("tc"); return b ? a : c; }         // 6 COPY
+struct Holder {
+    Cloud m{"member"};
+    Cloud bad()  { return m; }             // 7a COPY
+    Cloud take() { return std::move(m); }  // 7b move
+};
 
-// --- §6 Copy elision in exception handling --------------------------------
-void throw_and_catch() {
-    try {
-        throw Widget{};                    // prvalue exception object
-    } catch (const Widget&) {              // catch-by-reference: no copy
-        std::cout << "  (caught by reference)\n";
-    }
+// --- §5: unique_ptr ---------------------------------------------------------
+struct Sensor { virtual ~Sensor() = default; };
+struct Lidar : Sensor {};
+std::unique_ptr<Sensor> makeSensor() {
+    auto l = std::make_unique<Lidar>();
+    return l;                              // implicit move, Lidar -> Sensor
 }
-
-// --------------------------------------------------------------------------
-static void header(const char* title) {
-    std::cout << "\n=== " << title << " ===\n";
-}
+// std::unique_ptr<int> f(bool b) { auto a = ..., c = ...; return b ? a : c; }  // compile error
+// struct H { std::unique_ptr<int> m; std::unique_ptr<int> get() { return m; } }; // compile error
 
 int main() {
-    header("1. RVO from prvalue return  (expect: default + ~Widget)");
+    std::cout << "--- return ---\n";
+    std::cout << "1 return Cloud(...):\n";          Cloud x1 = rvo();
+    std::cout << "2 return local:\n";               Cloud x2 = nrvo();
+    std::cout << "3 return std::move(local):\n";    Cloud x3 = pessimized();
+    std::cout << "4 two different locals:\n";       Cloud x4 = twoNames(true);
+    std::cout << "5 return parameter:\n";           Cloud x5 = param(Cloud("p"));
+    std::cout << "6 return b ? a : c:\n";           Cloud x6 = ternary(true);
+    Holder h;
+    std::cout << "7a return member:\n";             Cloud x7 = h.bad();
+    std::cout << "7b return std::move(member):\n";  Cloud x8 = h.take();
+
+    auto s = makeSensor();
+    std::cout << "unique_ptr factory: " << (s ? "owns a Lidar" : "null") << "\n";
+
+    std::cout << "--- vector (reserved, no reallocation) ---\n";
     {
-        Widget w = rvo_prvalue();
+        std::vector<Cloud> v;
+        v.reserve(10);
+        Cloud c("lvalue");
+        std::cout << "A push_back(c):\n";             v.push_back(c);
+        std::cout << "B push_back(std::move(c)):\n";  v.push_back(std::move(c));
+        std::cout << "C push_back(Cloud(...)):\n";    v.push_back(Cloud("temp"));
+        std::cout << "D emplace_back(args):\n";       v.emplace_back("emplaced", 3);
+        std::cout << "E emplace_back(Cloud(...)):\n"; v.emplace_back(Cloud("emp_temp"));
     }
 
-    header("2. RVO with conditional prvalues  (expect: default + ~Widget)");
+    std::cout << "--- vector reallocation ---\n";
     {
-        Widget w = rvo_conditional(true);
+        std::cout << "F noexcept move: old elements are MOVED\n";
+        std::vector<Cloud> v;
+        for (int i = 0; i < 3; ++i) { std::cout << " [cap " << v.capacity() << "]\n"; v.emplace_back("c" + std::to_string(i)); }
     }
-
-    header("3. NRVO with named local  (expect: default + ~Widget)");
     {
-        Widget w = nrvo_named();
+        std::cout << "G move NOT noexcept: old elements are COPIED\n";
+        std::vector<CloudNoexceptMissing> v;
+        for (int i = 0; i < 3; ++i) { std::cout << " [cap " << v.capacity() << "]\n"; v.emplace_back("x" + std::to_string(i)); }
     }
-
-    header("4. NRVO fails: branched named locals  (expect: 2 defaults + copy/move + 3 dtors)");
-    {
-        Widget w = nrvo_fails_branch(true);
-    }
-
-    header("5. NRVO fails: returning a parameter  (expect: default + move + dtors)");
-    {
-        Widget w = nrvo_fails_param(Widget{});
-    }
-
-    header("6. Anti-pattern: return std::move(local)  (expect: default + move + dtors)");
-    {
-        Widget w = pessimizing_move();
-    }
-
-    header("7. C++17 mandatory elision of immovable prvalue  (expect: 1 default + 1 dtor)");
-    {
-        Immovable x = make_immovable();
-        std::cout << "  value = " << x.value << "\n";
-    }
-
-    header("8. Exception: throw prvalue, catch by ref  (expect: default + ~Widget)");
-    throw_and_catch();
-
-    std::cout << "\n=== done ===\n";
 }
