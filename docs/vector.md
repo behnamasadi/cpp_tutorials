@@ -424,7 +424,7 @@ for (int i : src) dst.push_back(i);    // ...so this gives 2 * src.size() elemen
 dst.reserve(src.size());               // ✅ what was meant
 ```
 
-For the general rules (RVO, NRVO, when to write `std::move`), see [copy_elision.md](copy_elision.md).
+For the general rules (RVO, NRVO, when to write `std::move`), see [copy_move_elision.md](copy_move_elision.md).
 Refs: [1](https://www.youtube.com/watch?v=jKS9dSHkAZY), [2](http://htmlpreview.github.io/?https://github.com/HowardHinnant/papers/blob/master/insert_vs_emplace.html)
 
 # std::copy

@@ -161,7 +161,7 @@ private:
 
   
 ## Standard layout types  
-When a class or struct does not contain certain C++ language features such as virtual functions which are not found in the C language, and all members have the same access control, it is a standard-layout type.  It is memcopy-able and the layout is sufficiently defined that it can be consumed by C programs. Standard-layout types can have user-defined [special member functions](class_special_member_functions.md).
+When a class or struct does not contain certain C++ language features such as virtual functions which are not found in the C language, and all members have the same access control, it is a standard-layout type.  It is memcopy-able and the layout is sufficiently defined that it can be consumed by C programs. Standard-layout types can have user-defined [special member functions](copy_move_elision.md#2-the-six-special-member-functions).
   
 In the following example all members have same access and we have user-defined constructor (`std::is_standard_layout<Foo>` is true).
 ```cpp

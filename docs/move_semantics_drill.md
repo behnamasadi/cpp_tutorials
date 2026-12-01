@@ -1,6 +1,6 @@
 # Move Semantics & Ownership: Interview Drill
 
-A one-page recap for interview prep: lvalue/rvalue, `std::move`, RVO/NRVO, `push_back` vs `emplace_back`, and passing or returning `unique_ptr` / `shared_ptr`. Short explanations, runnable snippets, and quizzes with hidden answers. For the full measured tables, see [copy_elision.md](copy_elision.md); for every smart-pointer signature, see [passing_returning_smart_pointers_to_from_functions.md](passing_returning_smart_pointers_to_from_functions.md).
+A one-page recap for interview prep: lvalue/rvalue, `std::move`, RVO/NRVO, `push_back` vs `emplace_back`, and passing or returning `unique_ptr` / `shared_ptr`. Short explanations, runnable snippets, and quizzes with hidden answers. For the full rules and measured tables (special members, Rule of 5, every elision case), see [copy_move_elision.md](copy_move_elision.md); for every smart-pointer signature, see [passing_returning_smart_pointers_to_from_functions.md](passing_returning_smart_pointers_to_from_functions.md).
 
 - [1. lvalue vs rvalue](#1-lvalue-vs-rvalue)
 - [2. std::move is only a cast](#2-stdmove-is-only-a-cast)

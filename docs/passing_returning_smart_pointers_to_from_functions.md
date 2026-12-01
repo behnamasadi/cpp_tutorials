@@ -127,7 +127,7 @@ auto p = create();
 Notes:
 - Do **not** write `return std::move(local);` — that disables NRVO and is no faster.
 - Returning a **local or parameter by name** moves automatically. Returning a **member** (`return m_;`) or a ternary (`return b ? p1 : p2;`) does *not*, and for `unique_ptr` that is a compile error (deleted copy constructor). Use `return std::move(m_);` / `if (b) return p1; return p2;`.
-- Only the handle is moved or elided; the heap object stays where it is. The old handle becomes `nullptr`, so its destructor frees nothing. Why this works: [copy_elision.md §2](copy_elision.md#2-what-the-compiler-does-on-return).
+- Only the handle is moved or elided; the heap object stays where it is. The old handle becomes `nullptr`, so its destructor frees nothing. Why this works: [copy_move_elision.md §9](copy_move_elision.md#9-copy-elision-what-it-is).
 - Do **not** return a `unique_ptr` that owns a stack object:
 
 ```cpp

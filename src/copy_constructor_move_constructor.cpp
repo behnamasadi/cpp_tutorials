@@ -1,4 +1,4 @@
-// Companion to docs/copy_constructor_move_constructor.md.
+// Companion to docs/copy_move_elision.md (§4-§5).
 //
 // The smallest class that owns a heap resource, so the four SMFs that the
 // doc covers — copy ctor, copy assign, move ctor, move assign — each have

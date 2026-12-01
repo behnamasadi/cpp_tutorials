@@ -99,7 +99,7 @@ Refs: [1](https://www.ibm.com/docs/en/zos/2.2.0?topic=only-default-constructors-
 
 # Explicitly Defaulted and Deleted Special Member Functions
 
-C++ compiler automatically generates the **default constructor**, **copy constructor**, **copy-assignment** operator, and **destructor**  if it does not declared. These functions are known as the [**special member functions**](class_special_member_functions.md). That's enable you to create, copy, and destroy objects without any additional code. 
+C++ compiler automatically generates the **default constructor**, **copy constructor**, **copy-assignment** operator, and **destructor**  if it does not declared. These functions are known as the [**special member functions**](copy_move_elision.md#2-the-six-special-member-functions). That's enable you to create, copy, and destroy objects without any additional code. 
 C++11 introduced **move semantics** to the language and added the **move constructor** and **move-assignment** operator to the list of special member functions that the compiler can automatically generate.
 
 
