@@ -1,893 +1,546 @@
-## map
-`std::map` is red black tree and **NOT** hash table. Both `std::set` and `std::map` are associative containers. The difference is that `std::sets` contain  only the key, while in `std::map` there is an associated value. 
-Choosing one over the other depends mainly on what the task at hand is.  If you want to build a dictionary of all the words that appear in a text, you could use a `std::set<std::string>`, but if you also want to count  how many times each word appeared (i.e. associate a value to the key) then you would need an `std::map<std::string,int>`. If you don't need to associate that count,
- it does not make sense to have the int that is unnecessary.
-  
-Time complexity of map operations is `O(Log n)` while for `unordered_set`, it is `O(1)` on average.
+# set, map, unordered_map, multimap, unordered_set, multiset, pair, tuple, tie
 
+All examples below are in [src/set_map_pair_tuple.cpp](../src/set_map_pair_tuple.cpp) and the outputs shown are from running it.
 
-    
-### map example
-item are stored sorted:
+## The two families
+
+The associative containers come in two kinds, and almost every decision about which one to use comes down to this split:
+
+| | Tree-based (sorted) | Hash-based (unsorted) |
+|---|---|---|
+| Containers | `std::set`, `std::map`, `std::multiset`, `std::multimap` | `std::unordered_set`, `std::unordered_map`, `std::unordered_multiset`, `std::unordered_multimap` |
+| Data structure | red-black tree (self-balancing BST) | hash table (array of buckets) |
+| Find / insert / erase | **O(log n)**, guaranteed | **O(1) average**, O(n) worst case |
+| Iteration order | sorted by key | unspecified, and changes after a rehash |
+| `lower_bound`, `upper_bound`, ranges, min/max | yes, O(log n) | no, you have to scan everything: O(n) |
+| Key requirements | `operator<` (or a comparator) | `std::hash<K>` + `operator==` |
+
+- **set** vs **map**: a set stores only keys (*"is X in the collection?"*). A map stores a key and a value (*"what goes with X?"*).
+- The **multi** variants allow duplicate keys.
+
+**Rule of thumb:** use `unordered_*` when all you ever ask is *"is X there / what is X's value?"*. Use the ordered containers when you also need *"what is the smallest, the next one, or everything between A and B?"*.
+
+---
+
+## std::map
+
+### Real case: a sensor log keyed by timestamp
+
+A temperature sensor reports at irregular times, and you need to answer:
+1. *"What was the temperature at t = 1250?"* There is no reading exactly at 1250, so you want the latest one **at or before** it.
+2. *"Give me every reading between 1050 and 1300."*
+3. *"What are the oldest and newest readings?"*
+
 ```cpp
-std::map<std::string, int> items;
-std::pair< std::string,int > single_item;
-single_item.first="book";
-single_item.second=45;
+std::map<int, double> temperature; // timestamp (s) -> degrees C
+temperature[1000] = 21.5;
+temperature[1300] = 23.0;
+temperature[1100] = 22.1; // inserted out of order, stored sorted
+temperature[1600] = 24.8;
 
-items.insert(single_item);
+// 1. Latest reading at or before t = 1250: O(log n)
+auto it = temperature.upper_bound(1250); // first key > 1250
+if (it != temperature.begin()) {
+  --it;                                  // step back: last key <= 1250
+  std::cout << "reading at t=1250 -> " << it->second
+            << " (from t=" << it->first << ")\n";
+}
 
+// 2. All readings in [1050, 1300]: O(log n + k)
+for (auto i = temperature.lower_bound(1050); i != temperature.upper_bound(1300); ++i)
+  std::cout << " " << i->first << "=" << i->second;
 
-single_item.first="beer";
-single_item.second=10;
-
-items.insert(single_item);
-
-single_item.first="wine";
-single_item.second=14;
-
-items.insert(single_item);
+// 3. Oldest and newest: O(1)
+std::cout << temperature.begin()->first << ", " << temperature.rbegin()->first;
 ```
 
-if you set a new value for an existing keys, the new value will be set:
-```cpp
-items["melon"]=3;
 ```
-this will replace the old value:
-```cpp
-items["melon"]=6;
+reading at t=1250 -> 22.1 (from t=1100)
+readings in [1050, 1300]: 1100=22.1 1300=23
+oldest t=1000, newest t=1600
 ```
-If you try to insert an en existing key, it wouldn't be added and it return the false:
+
+**Why `std::map` and not `std::unordered_map`:** a hash table has no idea which key comes "before" 1250. Each of these queries would mean scanning all `n` entries, which is **O(n)** per query. With a million readings, a tree needs about 20 comparisons (log₂ 10⁶ ≈ 20). A hash table would need a million.
+
+Other real cases with the same shape: price tiers (*"which shipping rate applies to 3.7 kg?"*), order-book price levels (best bid = `rbegin()`), version history (*"which config was active at time t?"*), and IP-range lookups.
+
+### The API, and the `operator[]` trap
+
 ```cpp
-std::pair<std::map<int,int>::iterator, bool> resultOfInsertion;
+std::map<std::string, int> stock{{"apple", 5}, {"banana", 12}};
 
+stock["cherry"] = 7;  // insert or overwrite
+stock["cherry"] = 9;  // overwrite -> 9
 
-single_item.first="melon";
-single_item.second=18;
-resultOfInsertion=items.insert(single_item);
+auto [pos, inserted] = stock.insert({"apple", 100}); // key exists: NOT replaced
+// inserted == false, pos->second == 5
 
+stock.insert_or_assign("apple", 100); // C++17: insert or overwrite
+stock.try_emplace("banana", 0);       // C++17: only if key is missing
 
-single_item.first="melon";
-single_item.second=20;
-resultOfInsertion=items.insert(single_item);
+// Read-only lookups that never insert
+stock.contains("kiwi");               // C++20, returns bool
+if (auto f = stock.find("banana"); f != stock.end())
+  std::cout << f->second;
+stock.at("kiwi");                     // throws std::out_of_range
+```
 
+`insert` returns a `std::pair<iterator, bool>`. The `bool` tells you whether the insert happened, and the iterator points at the element (either the new one or the one that blocked it).
 
-std::cout<<resultOfInsertion.second<<std::endl;
+**The trap:** `map[key]` on a missing key **inserts** a default-constructed value (`0` for `int`) and returns it. Just *reading* a value with `[]` silently grows the map:
+
+```cpp
+std::cout << "size before: " << stock.size() << "\n";
+std::cout << "stock[\"mango\"] = " << stock["mango"] << "\n";
+std::cout << "size after:  " << stock.size() << "\n";
+
+for (const auto &[name, qty] : stock)   // C++17 structured bindings
+  std::cout << name << ":" << qty << "\n";
+```
 
 ```
-How iterate the map:
+size before: 3
+stock["mango"] = 0
+size after:  4
+apple:100
+banana:12
+cherry:9
+mango:0        <------ created by just "looking"
+```
+
+So:
+- To **check** whether a key exists, use `contains` (C++20) or `count` (returns `0` or `1`).
+- To **read**, use `find` (one O(log n) lookup that gives you the value too) or `at`.
+- Use `[]` only when you want "insert if missing". That's what makes `++counts[word]` work.
+- `operator[]` isn't available on a `const map`, and it requires the value type to be default-constructible.
+
+`if (m.contains(k)) use(m[k]);` does **two** lookups. `if (auto it = m.find(k); it != m.end()) use(it->second);` does one.
+
+---
+
+## std::unordered_map
+
+### Real case: a per-IP rate limiter
+
+Every incoming HTTP request has to bump a counter for its client IP and get rejected once the client goes over a limit. This runs on **every request**, so it's the hot path.
 
 ```cpp
-for(std::map<std::string,int>::iterator it=items.begin();it!=items.end();++it)
-{
-    std::cout<<it->first<< ":"<<it->second <<std::endl;
+constexpr int kLimit = 3;
+std::unordered_map<std::string, int> hits; // ip -> requests this minute
+hits.reserve(1024); // pre-size the bucket array: no rehash while traffic ramps up
+
+for (const auto &ip : requests) {
+  if (++hits[ip] > kLimit)        // missing key -> 0, then ++ ; O(1) average
+    std::cout << ip << " -> 429 Too Many Requests\n";
+  else
+    std::cout << ip << " -> 200 OK\n";
 }
 ```
 
+```
+10.0.0.1 -> 200 OK
+10.0.0.2 -> 200 OK
+10.0.0.1 -> 200 OK
+10.0.0.1 -> 200 OK
+10.0.0.1 -> 429 Too Many Requests
+10.0.0.2 -> 200 OK
+```
 
-**very important**: you should use `map.count(...)` instead of the `map[key]`, to count the number of your key. When you use `map[key]`, for instance you try to see the value of items with key `"foo"` in:
+**Why `unordered_map`:** we never need the IPs in sorted order. We only ever ask *"what's the counter for this exact key?"*. A hash lookup is **O(1) on average**: hash the string, jump to the bucket, compare. A `std::map` would cost O(log n) **string comparisons** on every request, plus walking pointers through a tree, which is bad for the cache. With 100k distinct clients that's about 17 string compares per request instead of about 1.
+
+### Real case: word frequency, then top-k
 
 ```cpp
-std::cout << items["foo"] << std::endl;
+std::unordered_map<std::string, int> freq;
+std::istringstream ss("the cat saw the dog and the dog saw the cat run");
+for (std::string w; ss >> w;)
+  ++freq[w];                                  // O(1) average -> O(n) total
+
+// We need an order only for the final report: sort once, at the end
+std::vector<std::pair<std::string, int>> v(freq.begin(), freq.end());
+std::sort(v.begin(), v.end(), [](const auto &a, const auto &b) {
+  return std::tie(b.second, a.first) < std::tie(a.second, b.first); // count desc, word asc
+});
 ```
 
-The expression `items["foo"] ` attempts to retrieve the value associated with the key `"foo"` from the `items` map. If the key exists, it returns the associated value . If the key does not exist, the map will **insert a default value** for that key (which is 0 for integers in C++) and return it.
+```
+the: 4
+cat: 2
+dog: 2
+```
 
-so after the above the code, this 
+Counting `n` words over `m` distinct words costs **O(n)** with a hash map, versus **O(n log m)** with a `std::map`. If you only need sorted output once at the end, count in an `unordered_map` and sort the `m` results once (O(m log m)). That is usually faster than keeping everything sorted the whole time.
 
+### Real case: memoization
 
 ```cpp
-  for (std::map<std::string, int>::iterator it = items.begin();
-       it != items.end(); ++it) {
-    std::cout << it->first << ":" << it->second << std::endl;
-  }
+long long fib(int n, std::unordered_map<int, long long> &cache) {
+  if (n <= 1) return n;
+  if (auto it = cache.find(n); it != cache.end()) return it->second; // O(1) hit
+  return cache[n] = fib(n - 1, cache) + fib(n - 2, cache);
+}
+// fib(90) = 2880067194370816120   -- exponential time becomes O(n)
 ```
-This will give in the output:
+
+(If the keys are dense integers `0..N`, a plain `std::vector` is even better: real O(1) with no hashing at all.)
+
+### Things to know
+
+- **Worst case is O(n).** If many keys land in the same bucket (a bad hash, or an attacker deliberately sending colliding keys), lookups degrade into a linear scan. A `std::map` is O(log n) **guaranteed**.
+- **Rehashing.** When `size() > bucket_count() * max_load_factor()`, the table grows and every element is rehashed (O(n) for that one insert, amortized O(1)). Rehashing invalidates **iterators** but not references or pointers to elements. Call `reserve(n)` if you know the size up front.
+- **Iteration order is unspecified.** Don't print an `unordered_map` and expect the same order on another compiler, or even after more inserts.
+
+### User-defined key: a sparse grid
+
+Real case: a game world or a cellular automaton on a 1,000,000 × 1,000,000 grid where only a few cells are occupied. A 2D array would need 10¹² cells. A hash map keyed by `(x, y)` stores only the occupied ones and still gives O(1) access.
+
+An `unordered_map` needs two things from its key type: **equality** and **a hash**.
 
 ```cpp
-beer:10
-book:45
-foo:0  <------ 
-melon:6
-water melon:6
-wine:14
-```
-and 
-
-```cpp
-  std::cout << "items.size():" << items.size() << std::endl;
-  std::cout << items["foo"] << std::endl;
-  std::cout << "items.size():" << items.size() << std::endl;
-```
-which gives us:
-
-
-```
-items.size():5
-foo:0
-items.size():6
-```
-
-
-### What `map.count(...)` Does:
-
-- **Existence Check**: `map.count(key)` returns the number of elements with the key `key` in the map. For a `std::map`, this will always be `0` or `1`, because keys are unique. If `count` returns `1`, it means the key exists in the map, and you can safely access its value. If it returns `0`, the key does not exist.
-
-- **Avoids Inserting New Keys**: By using `count`, you avoid the map accidentally inserting a new key with a default value. This ensures that your map only contains valid Roman numerals and their correct integer values.
-
-
-## multimap
-
-
-A **multimap** in C++ is an associative container that stores elements in key-value pairs, similar to a `map`, but with one key difference: in a `multimap`, multiple elements can have the same key. This makes `multimap` suitable for situations where you need to associate multiple values with a single key.
-
-### Characteristics of a `multimap`:
-1. **Multiple Keys:** Unlike `map`, which only allows unique keys, `multimap` allows multiple elements to share the same key.
-2. **Ordered:** The elements in a `multimap` are **stored in an order based on the key**, typically in ascending order.
-3. **Underlying Structure:** Internally, `multimap` is usually implemented as a balanced binary search tree, which ensures that operations such as insertion, deletion, and lookup are efficient, typically O(log n).
-4. **No Direct Access:** Since `multimap` allows duplicate keys, it does not support direct access through `operator[]`, unlike `map`.
-
-### Basic Operations:
-- **Insertion:** You can insert elements into a `multimap` using the `insert` function.
-- **Find:** You can use `find` to locate an element by key, though it will only return one of the elements with that key.
-- **Equal Range:** To access all elements with a given key, you can use `equal_range`, which returns a range of iterators.
-
-Imagine you're developing a system for managing employee records in a company. Each employee is identified by a department ID. However, multiple employees can belong to the same department. 
-
-You need to store and manage employees in a way that allows you to quickly find all employees within a specific department. A `multimap` is a perfect choice here, as it lets you associate multiple employee names with the same department ID.
-
-In the example above, the `multimap` stores department IDs as keys and employee names as values. When you need to retrieve all employees in a specific department, you can use `equal_range` to get the range of employees associated with that department.
-
-This structure is ideal for scenarios where one-to-many relationships exist and where fast retrieval and ordered storage are important.
-
-### Example Code:
-```cpp
-
-    std::multimap<int, std::string> employeeMap;
-
-    // Inserting elements
-    employeeMap.insert(std::make_pair(101, "John"));
-    employeeMap.insert(std::make_pair(102, "Alice"));
-    employeeMap.insert(std::make_pair(101, "Mike"));
-    employeeMap.insert(std::make_pair(103, "Bob"));
-
-    // Display all elements
-    for (const auto& pair : employeeMap) {
-        std::cout << pair.first << ": " << pair.second << std::endl;
-    }
-
-    // Find all employees with ID 101
-    auto range = employeeMap.equal_range(101);
-    std::cout << "Employees with ID 101:" << std::endl;
-    for (auto it = range.first; it != range.second; ++it) {
-        std::cout << it->second << std::endl;
-    }
-```
-
-### Output:
-```
-101: John
-101: Mike
-102: Alice
-103: Bob
-Employees with ID 101:
-John
-Mike
-```
-
-
-## unordered_map example
-
-word frequency in a string:
-```cpp
-std::unordered_map<std::string, int> wordFreq;
-std::string str="a a b d c a d x";
-
-// breaking input into word using string stream 
-std::stringstream ss(str);  // Used for breaking words 
-std::string word; // To store individual words 
-while (ss >> word) 
-    wordFreq[word]++; 
-
-// now iterating over word, freq pair and printing 
-// them in <, > format 
-std::unordered_map<std::string, int>:: iterator p; 
-for (p = wordFreq.begin(); p != wordFreq.end(); p++) 
-    std::cout << "(" << p->first << ", " << p->second << ")\n";
-```
-
-## unordered_map user defined type
-suppose we want to store the following class in an `unordered_map`:
-
-```cpp
-class student
-{
-public:
-    int id;
-    std::string first_name;
-    std::string last_name;
-    
-    bool operator==(const student &other) const
-    {
-        return (first_name == other.first_name   && last_name == other.last_name  && id == other.id);
-    }
+struct Point {
+  int x, y;
+  bool operator==(const Point &) const = default; // C++20
 };
-```
-example for user-defined hash functions:
 
-```cpp
-namespace std 
-{
-
-  template <>
-  struct hash<student>
-  {
-    std::size_t operator()(const student& k) const
-    {
-    using std::size_t;
-    using std::hash;
-    using std::string;
-
-    // Compute individual hash values for first,
-    // second and third and combine them using XOR
-    // and bit shifting:
-
-    return ((hash<string>()(k.first_name)
-            ^ (hash<string>()(k.last_name) << 1)) >> 1)
-            ^ (hash<int>()(k.id) << 1);;
-    }
-  };
-
+template <typename T> void hash_combine(std::size_t &seed, const T &v) {
+  seed ^= std::hash<T>{}(v) + 0x9e3779b97f4a7c15ULL + (seed << 6) + (seed >> 2);
 }
-```
-If you don't want to specialize template inside the std namespace (although it's perfectly legal in this case), you can define the hash function as a separate class and add it to the template argument list for the map:
 
-```cpp
-struct KeyHasher
-{
-  std::size_t operator()(const student& k) const
-  {
-    using std::size_t;
-    using std::hash;
-    using std::string;
-
-    return ((hash<string>()(k.first_name)
-             ^ (hash<string>()(k.last_name) << 1)) >> 1)
-             ^ (hash<int>()(k.id) << 1);
+struct PointHash {
+  std::size_t operator()(const Point &p) const noexcept {
+    std::size_t h = 0;
+    hash_combine(h, p.x);
+    hash_combine(h, p.y);
+    return h;
   }
 };
 
-bool fncomp (int lhs, int rhs) {return lhs<rhs;}
+std::unordered_map<Point, char, PointHash> world;
+world[{0, 0}] = '@';
+world[{999'999, 42}] = 'T';
+world.contains({1, 1});   // false -> empty cell
+```
 
-struct classcomp {
-	bool operator() (const int& lhs, const int& rhs) const
-	{return lhs<rhs;}
+**Don't combine hashes with plain XOR.** It's common in tutorials, and it's a real performance bug:
+
+```cpp
+return std::hash<int>{}(p.x) ^ std::hash<int>{}(p.y);   // BAD
+```
+
+```
+bad  hash (1,2)=3 (2,1)=3 (7,7)=0 (9,9)=0
+good hash (1,2)!=(2,1): true
+```
+
+XOR is symmetric, so `(x,y)` and `(y,x)` always collide, and `a ^ a == 0` sends **every diagonal point to bucket 0**. Collisions are exactly what turns O(1) into O(n). Use a mixing combine like the one above. The same applies to `{id, first_name, last_name}` records and `{ip, port}` connection keys.
+
+Instead of passing `PointHash` as a template argument, you can specialize `std::hash`. This is legal for your own types, and it lets you write plain `std::unordered_map<Point, char>`:
+
+```cpp
+template <> struct std::hash<Point> {
+  std::size_t operator()(const Point &p) const noexcept { return PointHash{}(p); }
 };
 ```
 
-Now you can store the object of type `student` in an `unordered_map`:
-```cpp
-std::unordered_map<student,std::string> student_umap
-= {  { {1,"John", "Doe"}, "example"},  { {2,"Mary", "Sue"}, "another"} };
+---
 
+## std::set
 
-std::unordered_map<student,std::string,KeyHasher> m6 = {
-{ {1,"John", "Doe"}, "example"},
-{ {2,"Mary", "Sue"}, "another"}};
-```
+### Real case: autocomplete
 
-## set user defined type
-
-first way:
-```cpp
-auto cmp = [](student left, student right) { return  (left.id>right.id);};
-auto set_of_students = std::set<int,decltype(cmp)>( cmp );
-```
-
-second way:
-```
-std::set<int,classcomp> fifth;                 // class as Compare
-```
-
-third way:
-```
-bool(*fn_pt)(int,int) = fncomp;
-std::set<int,bool(*)(int,int)> sixth (fn_pt);  // function pointer as Compare
-```
-
- 
- 
-## set 
-
-### Scenario: Managing Unique Usernames in a Chat Application
-
-Imagine you're developing a chat application where each user needs to have a unique username. As users join the chat, their usernames must be stored in such a way that:
-1. **Usernames are unique**: No two users can have the same username.
-2. **Usernames are sorted alphabetically**: For display purposes, the list of usernames should always be in alphabetical order.
-3. **Efficient operations**: You need to efficiently check if a username already exists, add a new username, and remove a username when a user leaves.
-
-### Why `std::set`?
-
-- **Uniqueness**: `std::set` automatically handles the uniqueness of elements. If you try to insert a duplicate username, `std::set` will simply not add it, which saves you from manually checking for duplicates.
-- **Sorting**: `std::set` keeps the elements sorted by default. This is ideal for displaying usernames in alphabetical order without requiring additional sorting operations.
-- **Efficiency**: `std::set` is usually implemented as a balanced binary search tree (like a Red-Black Tree), which ensures that operations like insertion, deletion, and lookup all have logarithmic time complexity `O(log n)`.
-
-### Implementation Example:
+A search box suggests every dictionary word that starts with what the user has typed so far.
 
 ```cpp
+std::set<std::string> dictionary = {"cab", "car", "card", "care",
+                                    "cart", "cat", "dog", "car"};
+// size = 7 (duplicate "car" dropped)
 
-    // Declare a set to store unique usernames
-    std::set<std::string> usernames;
-
-    // Adding usernames
-    usernames.insert("Alice");
-    usernames.insert("Bob");
-    usernames.insert("Charlie");
-    usernames.insert("Alice"); // This won't be added again
-
-    // Check if a username exists
-    if (usernames.find("Alice") != usernames.end()) {
-        std::cout << "Alice is in the chat." << std::endl;
-    }
-
-    // Display all usernames (automatically sorted)
-    std::cout << "Usernames in chat:" << std::endl;
-    for (const auto& name : usernames) {
-        std::cout << name << std::endl;
-    }
-
-    // Remove a username
-    usernames.erase("Bob");
-
-    // Display usernames after removal
-    std::cout << "Usernames after Bob left:" << std::endl;
-    for (const auto& name : usernames) {
-        std::cout << name << std::endl;
-    }
-
+std::string prefix = "car";
+for (auto it = dictionary.lower_bound(prefix);             // O(log n)
+     it != dictionary.end() && it->starts_with(prefix);    // C++20
+     ++it)
+  std::cout << " " << *it;
 ```
 
-## unordered_set
-
-The key difference here is that `std::unordered_set` provides faster average-time complexity for lookups, insertions, and deletions compared to `std::set`, but it does not maintain any particular order of elements.
-
-### Scenario: Managing a Fast-Access Blocklist in a Network Firewall
-
-Imagine you're developing a network firewall application that needs to manage a blocklist of IP addresses. The blocklist must be:
-1. **Efficiently searchable**: The application should quickly determine if an incoming IP address is in the blocklist to block it immediately.
-2. **Unique**: Each IP address in the blocklist should be unique.
-3. **Order not required**: There is no need to keep the IP addresses sorted in any specific order; the primary concern is fast access.
-
-### Why `std::unordered_set`?
-
-- **Constant Time Complexity**: `std::unordered_set` provides average `O(1)` time complexity for lookups, insertions, and deletions because it is typically implemented using a hash table. This is crucial in a firewall scenario where speed is paramount.
-- **Uniqueness**: Like `std::set`, `std::unordered_set` also ensures that each element is unique. If an IP address is already in the blocklist, adding it again will have no effect.
-- **No Need for Ordering**: Since there’s no requirement to maintain any specific order of IP addresses, the unordered nature of `std::unordered_set` is ideal, avoiding the overhead associated with maintaining order.
-
-### Implementation Example:
-
-```cpp
-
-    // Declare an unordered_set to store unique IP addresses in the blocklist
-    std::unordered_set<std::string> blocklist;
-
-    // Adding IP addresses to the blocklist
-    blocklist.insert("192.168.1.1");
-    blocklist.insert("10.0.0.2");
-    blocklist.insert("172.16.0.3");
-    blocklist.insert("192.168.1.1"); // This won't be added again
-
-    // Check if an IP address is in the blocklist
-    std::string ip = "192.168.1.1";
-    if (blocklist.find(ip) != blocklist.end()) {
-        std::cout << "IP " << ip << " is blocked." << std::endl;
-    } else {
-        std::cout << "IP " << ip << " is allowed." << std::endl;
-    }
-
-    // Remove an IP address from the blocklist
-    blocklist.erase("10.0.0.2");
-
-    // Check the blocklist again
-    ip = "10.0.0.2";
-    if (blocklist.find(ip) != blocklist.end()) {
-        std::cout << "IP " << ip << " is blocked." << std::endl;
-    } else {
-        std::cout << "IP " << ip << " is allowed." << std::endl;
-    }
-
+```
+suggestions for "car": car card care cart
 ```
 
-### Why Only `std::unordered_set`?
+**Why `std::set`:** in a sorted set, every word with a given prefix sits in **one contiguous run**, starting at `lower_bound(prefix)`. Finding the run costs O(log n), and walking it costs O(k) for `k` matches, so the total is **O(log n + k)**. An `unordered_set` scatters the words across buckets, so it would have to test **all n words**: O(n) per keystroke.
 
-- **Speed**: In a performance-critical application like a firewall, the speed of operations is crucial. The average `O(1)` time complexity for `std::unordered_set` operations provides significant performance benefits over the `O(log n)` time complexity of `std::set`.
-- **Simplicity**: There’s no need to manage ordering when it’s unnecessary for the use case. Using `std::unordered_set` avoids the overhead of maintaining sorted order, making it simpler and faster.
-- **Uniqueness**: Just like `std::set`, `std::unordered_set` ensures all elements are unique without extra checks.
+Other cases with the same shape: *"smallest free ID / port / seat"* (`*free.begin()`), a sorted list of online users, and *"find the closest value to x"* (`lower_bound` and step back).
 
-This is a case where `std::unordered_set` is the optimal choice due to its fast access times, which are essential in a real-time application like a firewall. Its simplicity and efficiency make it the best tool for the job when order doesn't matter.
+Inserting a duplicate is a no-op. `insert` returns `{iterator, false}`, so uniqueness comes for free.
 
+### Custom ordering
 
+A set (or map) of your own type needs a comparator that defines a **strict weak ordering**. Two elements count as *the same* when neither is less than the other. That leads to a real gotcha:
 
-## multiset
-
-it is similar to a `set`, but with one key difference: it allows multiple elements with the same value. This is particularly useful when you need to store and manage collections of elements where duplicates are allowed, and you still want to maintain an ordered sequence.
-
-### Characteristics of a `multiset`:
-1. **Duplicates Allowed:** Unlike a `set`, which only allows unique elements, a `multiset` can contain multiple instances of the same element.
-2. **Ordered:** The elements in a `multiset` are automatically sorted based on their values, typically in ascending order.
-3. **Underlying Structure:** Internally, `multiset` is usually implemented as a balanced binary search tree (e.g., a red-black tree), which ensures that insertion, deletion, and lookup operations are efficient, typically O(log n).
-4. **No Random Access:** Elements in a `multiset` cannot be accessed using an index (like in arrays or vectors), but you can iterate over them or search using iterators.
-
-### Basic Operations:
-- **Insertion:** You can insert elements into a `multiset` using the `insert` function. Since duplicates are allowed, each insertion of the same element will increase the size of the `multiset`.
-- **Count:** The `count` function returns the number of occurrences of a particular element.
-- **Find:** The `find` function locates an element in the `multiset`.
-- **Erase:** The `erase` function removes elements from the `multiset`. You can remove all occurrences of an element or just one at a time.
-
-Imagine you are developing a system to manage inventory in a warehouse. You need to track the number of identical items, such as multiple units of the same product. Each product is identified by a specific ID, and you want to maintain an ordered list of these product IDs, while allowing duplicates since the warehouse can have multiple units of the same product.
-
-A `multiset` would be a good choice for this scenario. It allows you to insert product IDs into the inventory while automatically keeping them sorted. You can also easily count how many units of a particular product you have by using the `count` function, or remove items when they are shipped out.
-
-For instance, if the warehouse receives five units of product with ID `101` and three units of product with ID `102`, you can use a `multiset` to store these IDs. If a customer orders two units of product `101`, you can remove two occurrences from the `multiset`, while the remaining occurrences still reflect the correct inventory level.
-
-This makes `multiset` ideal for situations where managing and tracking multiple instances of identical elements is necessary, particularly when maintaining an ordered collection.
-
-
-**std::unordered_set::count**
- Because unordered_set containers do not allow for duplicate values, this means that the function actually returns 1 if an element with that value exists in the container, and zero otherwise.
-
-### Example Code:
 ```cpp
-std::multiset<std::string> items_ID;
+struct Student { int id; std::string first_name, last_name; };
 
-  // Inserting elements
-  items_ID.insert("ID5");
-  items_ID.insert("ID3");
-  items_ID.insert("ID7");
-  items_ID.insert("ID3"); // Duplicate
-  items_ID.insert("ID5"); // Duplicate
-
-  // Display all elements
-  for (const auto &item_ID : items_ID) {
-    std::cout << item_ID << " ";
+struct ByLastName {          // compares names only
+  bool operator()(const Student &a, const Student &b) const {
+    return std::tie(a.last_name, a.first_name) < std::tie(b.last_name, b.first_name);
   }
-  std::cout << std::endl;
-
-  // Count occurrences of ID3
-  std::cout << "Count of ID3: " << items_ID.count("ID3") << std::endl;
-
-  // Remove one occurrence of 5
-  items_ID.erase(items_ID.find("ID5"));
-
-  // Display all elements after erasure
-  for (const auto &item_ID : items_ID) {
-    std::cout << item_ID << " ";
-  }
-  std::cout << std::endl;
-```
-
-### Output:
-```
-ID3 ID3 ID5 ID5 ID7 
-Count of ID3: 2
-ID3 ID3 ID5 ID7 
-```
-
-
-## unordered_set user defined type
-let say we want to store the following class in an `unordered_set`:
-```cpp
-class Course
-{
-public:
-    std::string m_name;
-    bool m_isAdvanced;
-
-    Course (std::string name, bool isAdvanced)
-    {
-        m_name=name;
-        m_isAdvanced=isAdvanced;
-    }
-
-    bool isAdvanced()
-    {
-        return m_isAdvanced;
-    }
-
-    bool operator ==(const Course& rhs) const
-    {
-        return ((rhs.m_isAdvanced==this->m_isAdvanced )&&(rhs.m_name==this->m_name));
-    }
 };
-```
 
-The `unordered_set` internally implements a hash table to store elements. By default we can store only
-per-defined type as int, string, float etc.
-Some comparison function need to be designed. Since unordered_set also store implements hash table
-to store elements we should also have to implement hash function to perform hashing related work. here we define the hash function for our class:
-
-```cpp
-class CourseHashFunction
-{
-public:
-    std::size_t operator ()(const Course& k) const
-    {
-        // We use predfined hash functions of string and bool and define our hash function as XOR of the hash values.
-        return (std::hash<std::string>()(k.m_name)) ^ (std::hash<bool>()(k.m_isAdvanced)) ;
-    }
-};
-```
-
-Now we can store object of type `Course`:
-
-```cpp
-std::unordered_set<Course,CourseHashFunction> courses;
-
-Course c1=Course("Smalltalk Programming", false);
-Course c2=Course("Appreciating Single Malts", true);
-
-courses.insert(c1);
-courses.insert(c2);
-
-courses.find(c2)->m_name;
-```
-
-## Real-world Examples and Applications of std::unordered_map and std::unordered_set
-
-
-`std::unordered_map` and `std::unordered_set` are powerful containers in C++ that are particularly useful in situations where you need fast lookups, insertions, and deletions. Here are some real-world examples where these containers shine:
-
-### 1. **Caching (Memoization) in Dynamic Programming**
-   - **Scenario**: You're implementing a dynamic programming solution, such as solving the Fibonacci sequence, and want to avoid recalculating results for the same inputs.
-   - **Use Case**: A `std::unordered_map` can be used to store previously computed values (e.g., `fib(n)`) so that when the function is called with the same argument again, the result can be retrieved in constant time.
-   - **Example**: Calculating Fibonacci numbers using memoization.
-     ```cpp
-     std::unordered_map<int, long long> fib_cache;
-
-     long long fib(int n) {
-         if (n <= 1) return n;
-         if (fib_cache.find(n) != fib_cache.end()) {
-             return fib_cache[n];
-         }
-         long long result = fib(n - 1) + fib(n - 2);
-         fib_cache[n] = result;
-         return result;
-     }
-     ```
-
-### 2. **Counting Word Frequencies in Text Processing**
-   - **Scenario**: In text processing or natural language processing (NLP), you often need to count the frequency of words in a large corpus of text.
-   - **Use Case**: A `std::unordered_map<std::string, int>` can efficiently store words as keys and their frequencies as values. The fast lookups provided by the hash table are crucial when processing large amounts of text.
-   - **Example**: Counting the frequency of each word in a document.
-     ```cpp
-     std::unordered_map<std::string, int> word_count;
-
-     void count_words(const std::string& text) {
-         std::istringstream stream(text);
-         std::string word;
-         while (stream >> word) {
-             ++word_count[word];
-         }
-     }
-     ```
-
-### 3. **Tracking Unique Visitors on a Website**
-   - **Scenario**: A website wants to track the number of unique visitors in a day by storing their IP addresses.
-   - **Use Case**: A `std::unordered_set<std::string>` is ideal for this scenario, where each IP address is stored only once, ensuring uniqueness. The fast insertions and lookups help maintain performance even with a large number of visitors.
-   - **Example**: Tracking unique visitor IP addresses.
-     ```cpp
-     std::unordered_set<std::string> unique_ips;
-
-     void log_visit(const std::string& ip_address) {
-         unique_ips.insert(ip_address);
-     }
-
-     size_t unique_visitors() {
-         return unique_ips.size();
-     }
-     ```
-
-### 4. **Building an Inverted Index for a Search Engine**
-   - **Scenario**: In a search engine, you need to build an inverted index that maps each word to the list of documents that contain that word.
-   - **Use Case**: A `std::unordered_map<std::string, std::unordered_set<int>>` can be used, where the key is a word, and the value is a set of document IDs. The `std::unordered_set` ensures that each document ID is unique for a given word.
-   - **Example**: Building an inverted index.
-     ```cpp
-     std::unordered_map<std::string, std::unordered_set<int>> inverted_index;
-
-     void index_document(int doc_id, const std::string& content) {
-         std::istringstream stream(content);
-         std::string word;
-         while (stream >> word) {
-             inverted_index[word].insert(doc_id);
-         }
-     }
-     ```
-
-### 5. **Routing in Network Applications**
-   - **Scenario**: In a peer-to-peer network application, you need to manage a dynamic list of active connections (identified by IP and port) to route data efficiently.
-   - **Use Case**: A `std::unordered_set<std::pair<std::string, int>, CustomHash>` can track active connections. Using a custom hash function to hash the combination of IP address and port ensures that connections are unique and can be efficiently managed.
-   - **Example**: Managing active network connections.
-     ```cpp
-     struct Connection {
-         std::string ip;
-         int port;
-         bool operator==(const Connection& other) const {
-             return ip == other.ip && port == other.port;
-         }
-     };
-
-     struct ConnectionHash {
-         std::size_t operator()(const Connection& conn) const {
-             return std::hash<std::string>()(conn.ip) ^ std::hash<int>()(conn.port);
-         }
-     };
-
-     std::unordered_set<Connection, ConnectionHash> active_connections;
-
-     void add_connection(const std::string& ip, int port) {
-         active_connections.insert({ip, port});
-     }
-     ```
-
-### 6. **Deduplication in Large Datasets**
-   - **Scenario**: You have a large dataset with potential duplicate records, and you want to remove these duplicates efficiently.
-   - **Use Case**: A `std::unordered_set` is ideal for deduplication, as it only allows unique elements. You can insert records into the set, and duplicates will be automatically discarded.
-   - **Example**: Deduplicating a list of user IDs.
-     ```cpp
-     std::unordered_set<int> unique_user_ids;
-
-     void add_user(int user_id) {
-         unique_user_ids.insert(user_id);
-     }
-     ```
-
-### Why `std::unordered_map` and `std::unordered_set`?
-
-- **Performance**: Both containers provide average-case constant time complexity (`O(1)`) for insertions, lookups, and deletions, which is often crucial in performance-sensitive applications.
-- **Ease of Use**: They provide a simple and effective way to manage key-value pairs or unique collections without worrying about the underlying implementation details.
-- **Flexibility**: They can be used in a variety of real-world scenarios that require fast access to data, uniqueness enforcement, or efficient key-based retrieval.
-
-These examples demonstrate how `std::unordered_map` and `std::unordered_set` can be applied to solve practical problems efficiently, leveraging their strengths in situations where speed and unique data management are critical.
-
-
-
-
-## Big O `std::unordered_map`, `std::unordered_set`, `std::map`, `std::set`, `std::multimap`, and `std::multiset`
-
-a comparison of the time complexity (Big O) for various operations in `std::unordered_map`, `std::unordered_set`, `std::map`, `std::set`, `std::multimap`, and `std::multiset`:
-
-| Operation         | `std::unordered_map` | `std::unordered_set` | `std::map` | `std::set` | `std::multimap` | `std::multiset` |
-|-------------------|----------------------|----------------------|------------|------------|-----------------|-----------------|
-| **Insertion**     | O(1) on average, O(n) in worst case | O(1) on average, O(n) in worst case | O(log n) | O(log n) | O(log n) | O(log n) |
-| **Access (Find)** | O(1) on average, O(n) in worst case | O(1) on average, O(n) in worst case | O(log n) | O(log n) | O(log n) | O(log n) |
-| **Deletion**      | O(1) on average, O(n) in worst case | O(1) on average, O(n) in worst case | O(log n) | O(log n) | O(log n) | O(log n) |
-| **Space**         | O(n) | O(n) | O(n) | O(n) | O(n) | O(n) |
-
-### Notes:
-1. **`std::unordered_map` and `std::unordered_set`:**
-   - The average time complexity for insertion, access, and deletion is O(1) due to hash table implementation.
-   - However, in the worst case (e.g., when many elements hash to the same bucket), the time complexity can degrade to O(n).
-
-2. **`std::map`, `std::set`, `std::multimap`, and `std::multiset`:**
-   - These are implemented as self-balancing binary search trees (usually red-black trees), so the time complexity for insertion, access, and deletion is O(log n).
-
-3. **`std::multimap` and `std::multiset`:**
-   - These containers allow multiple elements with the same key (multimap for key-value pairs, multiset for values only).
-   - The time complexity for operations remains the same as `std::map` and `std::set`.
-
-
-
-
-## std::tie, std::pair, std::tuple
-
-In C++, `std::tie`, `std::pair`, and `std::tuple` are useful features provided by the Standard Library that allow you to handle multiple values together in a convenient and structured way. Here's a breakdown of each and how they can be used in real-world applications:
-
-### 1. `std::pair`
-A `std::pair` is a simple container that holds two values, which may be of different types. It is often used when you want to return two values from a function or associate two related values together.
-
-#### **Example: Using `std::pair` in a real-world application**
-
-Imagine you are building a function that returns the minimum and maximum values from an array of integers. You can use `std::pair` to return both values together:
-
-```cpp
-#include <iostream>
-#include <vector>
-#include <utility> // for std::pair
-
-std::pair<int, int> findMinMax(const std::vector<int>& numbers) {
-    int min = numbers[0];
-    int max = numbers[0];
-
-    for (int number : numbers) {
-        if (number < min) min = number;
-        if (number > max) max = number;
-    }
-
-    return std::make_pair(min, max); // Returning a pair of min and max
-}
-
-int main() {
-    std::vector<int> numbers = {3, 5, 1, 9, 2, 8, -1, 6};
-    std::pair<int, int> minMax = findMinMax(numbers);
-
-    std::cout << "Min: " << minMax.first << ", Max: " << minMax.second << std::endl;
-
-    return 0;
-}
-```
-
-### 2. `std::tuple`
-A `std::tuple` is like an extension of `std::pair` that can hold more than two values of potentially different types. It is useful when you need to return multiple values from a function or group related values together.
-
-#### **Example: Using `std::tuple` in a real-world application**
-
-Suppose you're writing a program to process student records, and you want a function that returns a student's name, age, and GPA. You can use `std::tuple` to return all three values together.
-
-```cpp
-#include <iostream>
-#include <tuple>
-#include <string>
-
-std::tuple<std::string, int, double> getStudentInfo() {
-    std::string name = "John Doe";
-    int age = 20;
-    double gpa = 3.75;
-
-    return std::make_tuple(name, age, gpa); // Returning a tuple of name, age, and GPA
-}
-
-int main() {
-    auto studentInfo = getStudentInfo();
-
-    std::string name;
-    int age;
-    double gpa;
-
-    // Unpacking the tuple using std::tie
-    std::tie(name, age, gpa) = studentInfo;
-
-    std::cout << "Name: " << name << ", Age: " << age << ", GPA: " << gpa << std::endl;
-
-    return 0;
-}
-```
-
-### 3. `std::tie`
-`std::tie` is used to unpack values from a `std::pair` or `std::tuple` into individual variables. This is especially handy when you don't want to deal with the tuple's index-based access.
-
-#### **Example: Using `std::tie` to unpack values**
-
-In the example above, `std::tie` is used to unpack the tuple into individual variables (`name`, `age`, and `gpa`). This makes the code more readable and convenient.
-
-Another example could be unpacking the return value of a function that returns a `std::pair`:
-
-```cpp
-#include <iostream>
-#include <vector>
-#include <tuple>
-#include <string>
-
-std::tuple<std::string, int, double> analyzeText(const std::string& text) {
-    int wordCount = 0;
-    int charCount = text.length();
-    double averageWordLength = charCount;
-
-    // Simple analysis: let's say each word is roughly 5 characters
-    wordCount = charCount / 5;
-    averageWordLength = charCount / static_cast<double>(wordCount);
-
-    return std::make_tuple(text, wordCount, averageWordLength);
-}
-
-int main() {
-    std::string text = "This is a simple example sentence.";
-    std::string analyzedText;
-    int wordCount;
-    double avgWordLength;
-
-    // Unpacking tuple returned from analyzeText
-    std::tie(analyzedText, wordCount, avgWordLength) = analyzeText(text);
-
-    std::cout << "Text: " << analyzedText << "\nWord Count: " << wordCount
-              << "\nAverage Word Length: " << avgWordLength << std::endl;
-
-    return 0;
-}
-```
-
-### Summary
-
-- **`std::pair`**: Useful for storing two related values, often used for returning two values from a function.
-- **`std::tuple`**: Extends `std::pair` by allowing more than two values of different types to be stored together.
-- **`std::tie`**: Simplifies unpacking `std::pair` or `std::tuple` into individual variables, improving code readability.
-
-
-
- 
-## tie
-The work of `tie()` is to unpack the tuple values into seperate variables. There are two variants of `tie()`, with and without “ignore” , 
-the "ignore" ignores a particular tuple element and stops it from getting unpacked.
-
-
-```cpp
-int i_val; 
-char ch_val; 
-float f_val;    
-
-// Initializing tuple 
-std::tuple <int,char,float> tup1(20,'g',17.5);
-
-
-std::tie(i_val,ch_val,f_val) = tup1;
-
-std::tie(i_val,std::ignore,f_val) = tup1;
-std::cout<<i_val<<" " <<ch_val<<" " <<f_val  <<std::endl;
-```
-
-
-
-## tuple
-A tuple is an object that can hold a number of elements. The elements can be of different data types.
-
-
-```cpp
-std::tuple<int, double, int, std::string > mytuple = std::make_tuple(10, 12.4, 3, "this is a tuple");
-```
-`get()` is used to access the tuple values and modify them, it accepts the index and tuple name as arguments 
-
-```cpp
-std::cout<<std::get<0>(mytuple) <<std::endl;
-std::cout << std::get<1>(mytuple) << std::endl;
-std::cout << std::get<2>(mytuple) << std::endl;
-std::cout << std::tuple_size<decltype(mytuple)>::value << std::endl;
-```
-
-`tie()` : unpack the tuple values into seperate variables. There are two variants of tie()
-
-```cpp
-int i; 
-double d; 
-int n; 
-std::string s;
-std::tie(i, d, n, s) = mytuple;
-```
-
-
-## pair
-
-```cpp
-//std::make_pair()
-std::pair<std::string, int> item1,item2;
-item1.first="wieght";
-item1.second=12;
-
-item2=std::make_pair("size",12);
-```
-
-checking existence of key in a map using `std::map::count()`:
-```cpp
-std::map<std::string, int> wordMap = { {"a",0}, {"b",1}, {"c",2} };
-if (wordMap.count("a") > 0)
-{
-    std::cout << "'a' Found" << std::endl;
-}
-```
-
-
-checking the existence of key in a map using `std::map::find`:
-
-```
-std::map<std::string, int> items;
-std::string searchingKey="melon";
-std::cout<<searchingKey <<(items.find(searchingKey)!=items.end()? " found" :" not found") <<std::endl;
-```
-
-when key doesn't exist:
-```cpp
-  if (items.count("mumbo jumbo") == 0) {
-    std::cout << "not found" << std::endl;
+struct ByLastNameThenId {    // names, then id as a tie-breaker
+  bool operator()(const Student &a, const Student &b) const {
+    return std::tie(a.last_name, a.first_name, a.id) <
+           std::tie(b.last_name, b.first_name, b.id);
   }
+};
+
+std::vector<Student> roster = {{3, "Mary", "Sue"}, {1, "John", "Doe"}, {2, "John", "Doe"}};
+std::set<Student, ByLastName>       s1(roster.begin(), roster.end());
+std::set<Student, ByLastNameThenId> s2(roster.begin(), roster.end());
 ```
 
+```
+ByLastName size=2, ByLastNameThenId size=3
+Doe, John (1)
+Doe, John (2)
+Sue, Mary (3)
+```
 
+The two different students named John Doe count as equivalent under `ByLastName`, so the second one is **silently dropped**. The comparator decides what "duplicate" means, so put every field that makes an element distinct into it. `std::tie(...) < std::tie(...)` is the standard way to get a correct lexicographic comparison (see [tie](#stdtie)).
 
+Other ways to supply the ordering:
+
+```cpp
+// C++20: a captureless lambda's type is default-constructible
+auto byIdDesc = [](const Student &a, const Student &b) { return a.id > b.id; };
+std::set<Student, decltype(byIdDesc)> s3(roster.begin(), roster.end()); // 3 2 1
+
+// A function pointer (must be passed to the constructor)
+bool byId(const Student &a, const Student &b) { return a.id < b.id; }
+std::set<Student, bool (*)(const Student &, const Student &)> s4(byId);
+
+// Or give the type its own ordering; then the default std::less<Student> works:
+// auto operator<=>(const Student &) const = default;
+```
+
+---
+
+## std::unordered_set
+
+### Real case: dropping redelivered messages
+
+Message queues (Kafka, SQS, RabbitMQ) usually guarantee *at-least-once* delivery, so the same message can arrive twice. The consumer has to process each message ID only once, and keep arrival order.
+
+```cpp
+std::vector<int> incoming = {101, 102, 101, 103, 102, 104};
+std::unordered_set<int> seen;
+
+for (int id : incoming) {
+  if (seen.insert(id).second)        // .second == false -> already seen
+    std::cout << "process " << id << "\n";
+  else
+    std::cout << "skip    " << id << " (duplicate)\n";
+}
+```
+
+```
+process 101
+process 102
+skip    101 (duplicate)
+process 103
+skip    102 (duplicate)
+process 104
+```
+
+**Why `unordered_set`:** each check is **O(1) average**, so `n` messages cost O(n) in total. Checking a `std::vector` of past IDs would be O(n) per message, or **O(n²)** in total: with 1M messages that's about 10¹² comparisons, versus about 10⁶. A `std::set` works too, at O(n log n), but we never need the IDs sorted, so that cost buys nothing.
+
+`insert(...).second` does the lookup and the insert in **one** hash operation. Don't write `if (!seen.contains(id)) seen.insert(id);`, which hashes twice.
+
+Other cases with the same shape: firewall IP blocklists, *"have I visited this URL / graph node?"* in a crawler or BFS, and counting unique visitors (`seen.size()`).
+
+---
+
+## std::multimap
+
+Like a `map`, but the same key can appear many times. It's still sorted by key, and `operator[]` isn't available (which of the values would it return?).
+
+### Real case: a timer queue
+
+An event loop schedules jobs by due time. Several jobs can be due at the same millisecond, jobs can be cancelled, and the loop repeatedly asks *"what is due now?"*.
+
+```cpp
+std::multimap<int, std::string> timers;              // due time (ms) -> job
+timers.emplace(30, "send heartbeat");
+timers.emplace(10, "retry upload");
+auto flush = timers.emplace(30, "flush logs");       // same key: allowed
+timers.emplace(50, "rotate logs");
+
+timers.erase(flush);                                 // cancel one timer: amortized O(1)
+
+int now = 30;
+while (!timers.empty() && timers.begin()->first <= now) {   // earliest: O(1)
+  std::cout << "t=" << timers.begin()->first << " run " << timers.begin()->second << "\n";
+  timers.erase(timers.begin());
+}
+
+timers.emplace(50, "compact db");
+auto [first, last] = timers.equal_range(50);         // all jobs at t=50: O(log n + k)
+```
+
+```
+t=10 run retry upload
+t=30 run send heartbeat
+pending: 1
+jobs at t=50: [rotate logs] [compact db]
+```
+
+**Why `multimap`:**
+- `map` can't hold two jobs at `t=30`.
+- `unordered_multimap` can't tell you the *earliest* job without scanning all of them (O(n)).
+- `std::priority_queue` gives the earliest job in O(1), but it **can't cancel** a job in the middle. With a `multimap`, the iterator returned by `emplace` is a cancellation handle (erase is amortized O(1)).
+
+Elements with equal keys keep their insertion order.
+
+**Group-by alternative:** for *"all employees in department 101"*, a `std::map<int, std::vector<std::string>>` (or an `unordered_map` version) is often simpler and faster than a `multimap`. It does one lookup and then iterates a contiguous vector. Reach for `multimap` when the individual (key, value) entries need to be inserted and erased independently, as with the timers above.
+
+---
+
+## std::multiset
+
+A sorted bag: like a `set`, but duplicates are kept.
+
+### Real case: max/min latency over a sliding window
+
+A monitoring dashboard shows the worst (and best) request latency over the last `k` requests, updated after every request.
+
+```cpp
+std::vector<int> latency_ms = {12, 40, 40, 7, 9, 3};
+constexpr std::size_t kWindow = 3;
+std::multiset<int> window;
+
+for (std::size_t i = 0; i < latency_ms.size(); ++i) {
+  window.insert(latency_ms[i]);                          // O(log k)
+  if (i >= kWindow)
+    window.erase(window.find(latency_ms[i - kWindow]));  // remove ONE copy, O(log k)
+  if (i + 1 >= kWindow)
+    std::cout << "max=" << *window.rbegin() << " min=" << *window.begin() << "\n";
+}
+```
+
+```
+window ending at 2: max=40 min=12
+window ending at 3: max=40 min=7
+window ending at 4: max=40 min=7
+window ending at 5: max=9 min=3
+```
+
+**Why `multiset`:** latencies repeat (two `40`s), so a `set` would merge them. After one `40` leaves the window, the other still has to be there. Each step costs **O(log k)**, versus **O(k)** for rescanning the window. With `k = 10,000`, that's about 14 operations instead of 10,000 per request. The same structure also gives you the median (keep an iterator to the middle) and percentiles.
+
+**Trap: `erase(value)` removes all copies.**
+
+```cpp
+std::multiset<int> m = {40, 40, 7};
+m.erase(40);                    // size is now 1
+m.erase(m.find(40));            // what you usually want: remove one copy
+                                // (check find() != end() first!)
+```
+
+`count(x)` costs O(log n + count). Calling `count` on a `set` / `unordered_set` just returns `0` or `1`.
+
+---
+
+## pair, tuple, tie, structured bindings
+
+### std::pair
+
+Two values, possibly of different types. You use pairs all the time without declaring them: a `map<K, V>` stores `std::pair<const K, V>`, `insert` returns `std::pair<iterator, bool>`, and `std::minmax_element` returns a pair:
+
+```cpp
+std::vector<int> v = {3, 5, 1, 9, 2};
+auto [mn, mx] = std::minmax_element(v.begin(), v.end());   // one pass, two results
+std::cout << "min=" << *mn << " max=" << *mx << "\n";      // min=1 max=9
+
+std::pair<std::string, int> p = std::make_pair("weight", 12);
+std::cout << p.first << "=" << p.second << "\n";            // weight=12
+```
+
+### std::tuple
+
+Like a pair, but with any number of elements. A typical use is returning several values from a small parsing function:
+
+```cpp
+std::tuple<std::string, std::string, int> parseLogLine(const std::string &line) {
+  std::istringstream ss(line);
+  std::string method, path;
+  int status = 0;
+  ss >> method >> path >> status;
+  return {method, path, status};
+}
+
+auto [method, path, status] = parseLogLine("GET /index.html 404");   // C++17
+// GET /index.html -> 404
+
+auto t = parseLogLine("POST /login 200");
+std::get<2>(t);                          // 200, access by index (compile-time)
+std::tuple_size_v<decltype(t)>;          // 3
+```
+
+If a tuple escapes a small scope and its fields need names, define a `struct` instead. `result.status` reads better than `std::get<2>(result)`.
+
+### std::tie
+
+`std::tie(a, b, c)` builds a tuple of **references** to existing variables. It has two real uses:
+
+**1. Assigning into existing variables** (structured bindings always declare new ones). Use `std::ignore` to skip a field:
+
+```cpp
+std::string m;
+int code = 0;
+std::tie(m, std::ignore, code) = parseLogLine("DELETE /user/7 403");
+// m = "DELETE", code = 403
+```
+
+**2. Correct lexicographic comparison**, which is its most important use in practice. Tuples compare element by element, so instead of a hand-written chain of `if (a.x != b.x) ...`:
+
+```cpp
+bool operator()(const Student &a, const Student &b) const {
+  return std::tie(a.last_name, a.first_name, a.id) <
+         std::tie(b.last_name, b.first_name, b.id);
+}
+```
+
+The comparators in the [set](#custom-ordering) section and the word-count sort above both rely on this. (In C++20, `auto operator<=>(const T&) const = default;` generates this comparison for the whole struct.)
+
+---
+
+## Complexity cheat sheet
+
+`n` = number of elements, `k` = number of elements reported or matched.
+
+| Operation | `map` / `set` | `multimap` / `multiset` | `unordered_map` / `unordered_set` |
+|---|---|---|---|
+| `find`, `contains`, `count` | O(log n) | O(log n) (+k for `count`) | O(1) avg, O(n) worst |
+| `insert` / `emplace` | O(log n) | O(log n) | O(1) avg, O(n) worst (rehash) |
+| `insert` with a correct hint | amortized O(1) | amortized O(1) | O(1) avg |
+| `erase(key)` | O(log n) | O(log n + k) | O(1) avg, O(n) worst |
+| `erase(iterator)` | amortized O(1) | amortized O(1) | O(1) avg |
+| min / max (`begin`, `rbegin`) | O(1) | O(1) | O(n), unordered |
+| `lower_bound` / `upper_bound` | O(log n) | O(log n) | not available |
+| Range `[a, b]` | O(log n + k) | O(log n + k) | O(n) scan |
+| `equal_range(key)` | O(log n) | O(log n) | O(1) avg |
+| Full iteration | O(n), sorted | O(n), sorted | O(n + buckets), unspecified order |
+| Memory per element | node + 3 pointers + color | same | node + next pointer + bucket slot |
+| Iterators invalidated by insert | never | never | on rehash |
+
+## Choosing
+
+| You need… | Use | Because |
+|---|---|---|
+| "Is X there?" / "value of X?" only | `unordered_set` / `unordered_map` | O(1) average beats O(log n) |
+| Sorted output, min/max, next/previous, ranges, prefix search | `set` / `map` | sorted order makes these O(log n) instead of O(n) |
+| A guaranteed worst case, or keys from untrusted input | `set` / `map` | O(log n) worst case; no collision attacks |
+| No good hash for the key, but `<` is easy | `set` / `map` | only needs a comparator |
+| Duplicate keys and order (timers, sliding windows) | `multimap` / `multiset` | sorted, and `erase(iterator)` removes exactly one |
+| Group values under a key | `map` / `unordered_map<K, std::vector<V>>` | one lookup, then contiguous iteration |
+| Dense integer keys `0..N` | `std::vector` | real O(1), no hashing, cache-friendly |
+| Small, built once, read many times | sorted `std::vector` + `std::lower_bound` (or C++23 `std::flat_map`) | O(log n) search over contiguous memory, which beats tree nodes in practice |
+
+Big-O isn't the whole story. Both tree and hash containers allocate one heap node per element and chase pointers. For a few hundred elements, a plain `std::vector` with linear search is often the fastest option. When it matters, measure (see [google_benchmark](google_benchmark.md)).

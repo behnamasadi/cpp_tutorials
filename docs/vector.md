@@ -385,38 +385,46 @@ std::vector<person> vectPerson={person(10),person(12),person(3)};
 # vector iteration
 
 
-# emplace_back vs push_bask
+# emplace_back vs push_back
 
-Using `emplace_back` instead of `push_back` in a C++ `vector` when you have move constructors and move assignment operators can lead to some distinct behaviors and advantages:
+`push_back` takes an **object**; `emplace_back` takes **constructor arguments** and builds the element inside the vector. Measured output (with `reserve` called, so no reallocation; demo: [`src/RVO_NRVO_copy_elision.cpp`](../src/RVO_NRVO_copy_elision.cpp)):
 
-1. **Direct Construction**: `emplace_back` constructs the object directly in place at the end of the `vector`. It forwards its arguments to the constructor of the element type, thereby avoiding an extra copy or move of the object. This is more efficient than `push_back`, which constructs the object and then moves or copies it into the vector.
+| Call | What runs |
+|---|---|
+| `v.push_back(c);` | **copy** (`c` is an lvalue, and you still own it) |
+| `v.push_back(std::move(c));` | move (`c` is left valid but unspecified) |
+| `v.push_back(Cloud("t", 2));` | ctor + move |
+| `v.emplace_back("e", 3);` | ctor only |
+| `v.emplace_back(Cloud("t", 4));` | ctor + move, **the same as push_back** |
 
-2. **Efficiency with Move Semantics**: If you have a move constructor and move assignment operator, `emplace_back` can be more efficient. When you use `push_back`, and if the vector needs to be resized, existing elements are moved to the new storage. With move semantics, these operations are more efficient compared to deep copying, but they still entail a move operation. `emplace_back` minimizes even these move operations by constructing the element directly in its final location within the vector.
+- `emplace_back` only wins when you pass constructor arguments. Handing it a ready object gains nothing.
+- `emplace_back` does **not** avoid reallocation. When `size() == capacity()`, *every* existing element moves to the new buffer, whichever insert function you used. Only `reserve(n)` avoids that.
+- If the element's move constructor is **not `noexcept`**, reallocation **copies** the elements instead of moving them (strong exception guarantee). Mark hand-written moves `noexcept`, or use the Rule of Zero.
+- `vector<unique_ptr<T>>`: `v.push_back(p)` doesn't compile; use `v.push_back(std::move(p))` or `v.push_back(std::make_unique<T>())`. Avoid `v.emplace_back(new T)`: it leaks if the vector's allocation throws.
+- `explicit` constructors: `emplace_back` calls them happily, `push_back` doesn't. `std::vector<std::vector<int>> v; v.emplace_back(1000000);` silently creates a vector of a million zeros.
 
-3. **No Temporary Object Creation**: With `emplace_back`, you don't create a temporary object which you then move into the vector (as you would typically do with `push_back`). This can save both time and resources, especially if the move operation is non-trivial.
-
-4. **Perfect Forwarding**: `emplace_back` uses perfect forwarding to pass arguments to the constructor of the element type. This means you can pass arguments that are perfectly suited for the constructor of the object being emplaced, which can include lvalue references, rvalue references, or any other type of argument.
-
-5. **Code Clarity and Intent**: By using `emplace_back`, you make it clear that your intention is to construct an object directly in the place it's going to be used. This can make the code easier to understand in terms of object lifecycle and resource management.
-
-In summary, when you have a move constructor and move assignment operator, using `emplace_back` in a C++ `vector` can lead to more efficient object construction and resource management, as it constructs objects directly in place and fully utilizes move semantics.
-
-
-
-
-
-since here pushing during the loop, the destination vector 
-might need to resize couple of times, so we resize it once in the beginning.
+**Reallocation invalidates everything.** After a `push_back`/`emplace_back` that grows the vector, every reference, pointer and iterator into it dangles:
 
 ```cpp
-int size=10;
-int value =0;
-std::vector<int> src(size,value);
-std::vector<int> dst;
-dst.resize(src.size());
-for(auto i:src)
-	dst.push_back(i);
+std::vector<Sensor> sensors;
+sensors.push_back({"lidar", 10.0});
+Sensor& lidar = sensors[0];
+sensors.push_back({"camera", 30.0});   // reallocates -> lidar dangles
+lidar.rate_hz = 20.0;                  // ❌ heap-use-after-free (UB)
 ```
+
+Fixes: `reserve()` first, keep an **index** instead of a reference, take the reference after the inserts, or use `std::deque` / `vector<unique_ptr<T>>` when you need stable addresses.
+
+**`reserve` vs `resize`:** `reserve(n)` sets capacity only, while `resize(n)` *creates* n elements. A classic bug:
+
+```cpp
+std::vector<int> dst;
+dst.resize(src.size());                // ❌ dst already has src.size() zeros...
+for (int i : src) dst.push_back(i);    // ...so this gives 2 * src.size() elements
+dst.reserve(src.size());               // ✅ what was meant
+```
+
+For the general rules (RVO, NRVO, when to write `std::move`), see [copy_elision.md](copy_elision.md).
 Refs: [1](https://www.youtube.com/watch?v=jKS9dSHkAZY), [2](http://htmlpreview.github.io/?https://github.com/HowardHinnant/papers/blob/master/insert_vs_emplace.html)
 
 # std::copy
