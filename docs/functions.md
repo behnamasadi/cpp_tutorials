@@ -23,6 +23,7 @@ const long int res = fib(30);
 If a function tiny and time-critical, it is better to declare it as inline. [more about inline](#inline-function)
 
 ## Declare function as noexcept
+When, why and practice: [copy_move_elision.md §8](copy_move_elision.md#8-noexcept-on-moves).
 
 # Guideline for parameter passing to functions
 

@@ -165,7 +165,7 @@ See **[BUILDING.md](BUILDING.md)** for CMake configuration, Docker usage (includ
 ### Error Handling
 
 - [errno and std::error_code](docs/error_code.md)
-- [Exception Handling, noexcept](docs/exception_handling.md)
+- [Exception Handling, noexcept](docs/exception_handling.md) (noexcept on moves + practice: [copy_move_elision.md §8](docs/copy_move_elision.md#8-noexcept-on-moves))
 - [Return, Abort, Exit, Throw, Terminate](docs/return_abort_exit_throw_terminate.md)
 - [Stack Unwinding](docs/stack_unwinding.md)
 

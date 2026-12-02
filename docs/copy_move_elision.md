@@ -248,19 +248,153 @@ The cost: copy assignment can no longer reuse the existing buffer's capacity. De
 
 # 8. noexcept on moves
 
-When `std::vector` reallocates, it moves the existing elements into the new buffer **only if the move constructor is `noexcept`**. Otherwise it **copies** them, to keep the strong exception guarantee. Measured (`V6`/`V7` in the demo):
+## What `noexcept` means
+
+`noexcept` is a **promise**: "this function never throws". The compiler doesn't check it. If an exception escapes anyway, the program calls `std::terminate()` right there, with no unwinding to the caller. So only promise what you can keep.
+
+## Why it matters: vector reallocation
+
+When a `std::vector` grows, it allocates a bigger buffer and has to carry the old elements over. Suppose it **moves** them and the move of element #500 throws:
+
+- Elements 0 to 499 were already moved, so the old buffer has been emptied out.
+- The new buffer is only half filled.
+- There is no way back, and the vector's contents are lost.
+
+If it **copies** instead and copy #500 throws, the old buffer is untouched. The vector throws away the new buffer and everything is as before. That is the **strong exception guarantee** that `push_back` promises.
+
+So the library follows this rule (via `std::move_if_noexcept`):
+
+> **Move the elements only if the move constructor is `noexcept`** (or the type can't be copied at all). **Otherwise copy them.**
+
+Measured (`V6`/`V7` in the demo):
 
 ```
 noexcept move, growing to 3:    move c0 | move c0, move c1
 move NOT noexcept:              COPY x0 | COPY x0, COPY x1
 ```
 
-A missing `noexcept` silently turns every reallocation into deep copies.
+A missing `noexcept` silently turns every reallocation into deep copies. Besides `vector`, `std::swap` and other containers make the same choice. The speed gain from the compiler omitting unwinding code is small; **picking move instead of copy is the real win.**
 
-- **Mark `noexcept`:** move ctor, move assign, `swap`, destructor (destructors are implicitly `noexcept` anyway). These only steal or free.
-- **Don't mark:** copy operations and constructors that allocate. Let `bad_alloc` propagate.
-- **If unsure, don't.** An exception escaping a `noexcept` function calls `std::terminate`.
-- `= default` moves are `noexcept` automatically when all members' moves are.
+## Where to put it
+
+| Function | `noexcept`? | Why |
+|---|---|---|
+| Move constructor and move assignment | **Yes, always** | They only take over pointers and allocate nothing, so they can't fail. |
+| `swap` | **Yes** | Swaps pointers. Copy-and-swap (§7) relies on it. |
+| Destructor | Already implicitly `noexcept` | Throwing during stack unwinding means `terminate`. See [exception_handling.md](exception_handling.md#why-destructors-must-be-noexcept). |
+| `= default` special members | Added automatically | When all members' versions are `noexcept`. |
+| Anything that **allocates** (`new`, `push_back`, building a `string`, copy constructors) | **No** | It can throw `std::bad_alloc`. Let it propagate. |
+| Simple getters (`int width() const`) | Optional | Correct, but it rarely changes anything. |
+
+⚠ A common mix-up: "allocating memory is dangerous, so mark it `noexcept`" is **backwards**. Allocation **can throw**, so it must **not** be `noexcept`. Moves are `noexcept` *because* they don't allocate.
+
+- **If unsure, don't.** A wrong `noexcept` is worse than a missing one.
+- **Best of all: Rule of 0.** Members like `vector`, `string` and `unique_ptr` already have `noexcept` moves, so the compiler-generated ones are `noexcept` too.
+
+## Traps that silently remove the noexcept move
+
+```cpp
+struct Logged { std::vector<int> d; ~Logged() {} };
+// user-declared destructor → no implicit move ctor → "move" uses the copy ctor,
+// which allocates → std::is_nothrow_move_constructible_v<Logged> == false
+
+struct Buf {
+    std::vector<int> data;
+    Buf(const Buf&& o) { data = std::move(o.data); }   // ❌ const&&
+};
+// o.data is const → std::move gives const vector&& → binds to COPY assignment.
+// Measured: the source still has all its elements afterwards.
+```
+
+Correct form: `T(T&& o) noexcept : member(std::move(o.member)) {}`. Better still, `T(T&&) noexcept = default;`. If you declare any move, also `= default` the copies, because declaring a move **deletes** them (§6).
+
+## Check it at compile time
+
+```cpp
+static_assert(std::is_nothrow_move_constructible_v<Pose>);   // fails the build if vector would copy
+static_assert(noexcept(Pose(std::declval<Pose>())));         // same check with the noexcept operator
+```
+
+Conditional `noexcept`, as used in generic code ("noexcept if T's move is"):
+
+```cpp
+template <class T>
+struct Wrapper {
+    T t;
+    Wrapper(Wrapper&& o) noexcept(std::is_nothrow_move_constructible_v<T>)
+        : t(std::move(o.t)) {}
+};
+```
+
+Interview one-liner: *"I mark move operations `noexcept` so `vector` moves instead of copying on reallocation. Without it, it falls back to copying to keep the strong exception guarantee."*
+
+## Practice
+
+**N1.** When `v` reallocates, does it move or copy the existing `Pose`s? What one-word fix would you make?
+
+```cpp
+struct Pose {
+    std::vector<double> cov;
+    Pose() = default;
+    Pose(const Pose&) = default;
+    Pose(Pose&& o) : cov(std::move(o.cov)) {}   // hand-written
+};
+std::vector<Pose> v;
+for (int i = 0; i < 1000; ++i) v.push_back(Pose{});
+```
+
+<details><summary>Answer</summary>
+
+It **copies**: the move constructor isn't `noexcept`, so `move_if_noexcept` picks the copy constructor, and every `cov` vector is deep-copied on each growth. Measured with 3 pushes: `move move COPY move COPY COPY` (each push itself moves the temporary; reallocations copy). Fix: add `noexcept`, giving `move move move move move move`. Even better, delete the hand-written move entirely (Rule of 0).
+</details>
+
+**N2.** `noexcept` or not, and why?
+
+```cpp
+class Grid {
+    std::vector<int> cells_;
+    int w_, h_;
+public:
+    Grid(int w, int h);                  // (a) allocates w*h cells
+    Grid(Grid&& o);                      // (b)
+    Grid& operator=(Grid&& o);           // (c)
+    int width() const;                   // (d)
+    void resize(int w, int h);           // (e)
+    friend void swap(Grid& a, Grid& b);  // (f)
+    ~Grid();                             // (g)
+};
+```
+
+<details><summary>Answer</summary>
+
+- (a) **No.** It allocates and can throw `bad_alloc`.
+- (b), (c) **Yes.** They take over the vector's buffer and copy two ints. Best: `= default` and nothing else, since `Grid` follows the Rule of 0 and the defaults are already `noexcept` (`static_assert` confirmed).
+- (d) Optional (yes is correct). Rarely matters.
+- (e) **No.** It reallocates.
+- (f) **Yes.** It swaps pointers and ints.
+- (g) Already `noexcept` implicitly. Don't write `~Grid()` at all: declaring it removes the implicit moves.
+</details>
+
+**N3.** Why is this "move" constructor wrong? (Four problems.)
+
+```cpp
+struct Buffer {
+    std::vector<int> data;
+    ~Buffer() { std::cout << "bye\n"; }
+    Buffer(const Buffer&& other) { data = std::move(other.data); }
+    Buffer() = default;
+};
+```
+
+<details><summary>Answer</summary>
+
+1. `const Buffer&&`: you can't move from const, so `data` is **copied**.
+2. It assigns in the body instead of the initializer list: first default-construct, then assign.
+3. There's no `noexcept`, so `vector<Buffer>` copies on growth.
+4. Declaring a move constructor deletes the copy constructor and copy assignment, and no move assignment is generated, so `b2 = b1;` and `b2 = std::move(b1);` both fail to compile.
+
+Fix: `= default` all five, with `noexcept` on the two moves.
+</details>
 
 # 9. Copy elision: what it is
 
@@ -409,6 +543,7 @@ return flag ? a : b;                      // ❌ silent copy (C4), or an error f
 const Cloud c = load(); v.push_back(std::move(c));   // ❌ silent COPY: you can't move from const
 ~Cloud() { log(); }                       // ❌ alone, this removes the implicit moves (§2)
 Cloud(Cloud&&) { ... }                    // ❌ missing noexcept: vector copies on growth (§8)
+Cloud(const Cloud&& o) { ... }            // ❌ const&&: members can't be moved from, so they're copied (§8)
 const std::string& name() { std::string s; return s; }  // ❌ dangling reference; return by value
 T&& make() { T t; return std::move(t); }  // ❌ dangling rvalue reference; return T by value
 obj = std::move(other); other.size();     // ❌ reading a moved-from object
